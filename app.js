@@ -76,14 +76,35 @@ const Store = {
   allProducts: () => tx('products', 'readonly', (s) => s.getAll()),
   getProduct: (id) => tx('products', 'readonly', (s) => s.get(id)),
   productByBarcode: (code) => tx('products', 'readonly', (s) => s.index('barcode').get(code)),
-  putProduct: (p) => tx('products', 'readwrite', (s) => s.put(p)),
-  deleteProduct: (id) => tx('products', 'readwrite', (s) => s.delete(id)),
+  putProduct: (p) => tx('products', 'readwrite', (s) => s.put(p)).then(mirror),
+  deleteProduct: (id) => tx('products', 'readwrite', (s) => s.delete(id)).then(mirror),
   entriesForDay: (day) => tx('entries', 'readonly', (s) => s.index('day').getAll(day)),
-  putEntry: (e) => tx('entries', 'readwrite', (s) => s.put(e)),
-  deleteEntry: (id) => tx('entries', 'readwrite', (s) => s.delete(id)),
+  putEntry: (e) => tx('entries', 'readwrite', (s) => s.put(e)).then(mirror),
+  deleteEntry: (id) => tx('entries', 'readwrite', (s) => s.delete(id)).then(mirror),
 };
 // Ask the browser not to clear our data when space is low.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// Second copy of all data in localStorage, so a lost IndexedDB can be rebuilt automatically.
+const MIRROR_KEY = 'foodlog-mirror-v1';
+async function mirror(result) {
+  try {
+    const data = { products: await tx('products', 'readonly', (s) => s.getAll()), entries: await tx('entries', 'readonly', (s) => s.getAll()) };
+    localStorage.setItem(MIRROR_KEY, JSON.stringify(data));
+  } catch (_) {}
+  return result;
+}
+async function restoreFromMirror() {
+  try {
+    const raw = localStorage.getItem(MIRROR_KEY);
+    if (!raw) { await mirror(); return; }
+    const data = JSON.parse(raw);
+    const have = (await tx('products', 'readonly', (s) => s.count())) + (await tx('entries', 'readonly', (s) => s.count()));
+    if (have > 0) return;
+    for (const p of data.products || []) await tx('products', 'readwrite', (s) => s.put(p));
+    for (const e of data.entries || []) await tx('entries', 'readwrite', (s) => s.put(e));
+  } catch (_) {}
+}
 
 // ---------- Open Food Facts ----------
 async function lookupBarcode(code) {
@@ -462,4 +483,4 @@ state._lastToday = isoDay(new Date());
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-show('today');
+restoreFromMirror().finally(() => show('today'));
