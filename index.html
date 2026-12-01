@@ -45,9 +45,14 @@
     </div>
     <ul class="list" id="library"></ul>
     <p class="empty" id="library-empty">Your library is empty. Scan a barcode to add your first product.</p>
+    <div class="backup card" id="account" hidden>
+      <b>Account</b>
+      <p class="note">Signed in as <span id="account-email"></span>. Everything is saved online automatically.</p>
+      <div class="search-row"><button class="btn secondary" id="signout-btn">Sign out</button></div>
+    </div>
     <div class="backup card">
-      <b>Copy to another phone (optional)</b>
-      <p class="note">Your data is saved automatically on this phone. You only need this to move everything to a new phone.</p>
+      <b>Export to a file (optional)</b>
+      <p class="note">Your data is saved automatically. This is only an extra copy as a file, if you ever want one.</p>
       <div class="search-row">
         <button class="btn secondary" id="export-btn">Export file</button>
         <label class="btn secondary" for="import-input">Import file</label>
@@ -83,6 +88,23 @@
 
 <div class="toast" id="toast" hidden></div>
 
+<!-- Sign-in screen (only used when online saving is set up) -->
+<div class="auth" id="auth" hidden>
+  <form class="auth-box card" id="auth-form">
+    <h2>Food Log</h2>
+    <p class="note">Sign in so your food log is saved online and is the same in Safari, on your home screen and on any other device.</p>
+    <label for="auth-email">Email</label>
+    <input type="email" id="auth-email" autocomplete="username" required>
+    <label for="auth-pass">Password</label>
+    <input type="password" id="auth-pass" autocomplete="current-password" minlength="6">
+    <p class="note" id="auth-msg"></p>
+    <button class="btn block" type="submit">Sign in</button>
+    <button class="btn secondary block" type="button" id="auth-create">Create account</button>
+    <button class="btn danger block" type="button" id="auth-reset">Forgot password</button>
+  </form>
+</div>
+
+<script src="config.js"></script>
 <script src="vendor/zxing.min.js"></script>
 <script src="app.js"></script>
 </body>

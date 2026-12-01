@@ -72,8 +72,9 @@ async function tx(store, mode, fn) {
     t.onerror = () => rej(t.error);
   });
 }
-const Store = {
+const LocalStore = {
   allProducts: () => tx('products', 'readonly', (s) => s.getAll()),
+  allEntries: () => tx('entries', 'readonly', (s) => s.getAll()),
   getProduct: (id) => tx('products', 'readonly', (s) => s.get(id)),
   productByBarcode: (code) => tx('products', 'readonly', (s) => s.index('barcode').get(code)),
   putProduct: (p) => tx('products', 'readwrite', (s) => s.put(p)).then(mirror),
@@ -82,6 +83,31 @@ const Store = {
   putEntry: (e) => tx('entries', 'readwrite', (s) => s.put(e)).then(mirror),
   deleteEntry: (id) => tx('entries', 'readwrite', (s) => s.delete(id)).then(mirror),
 };
+
+// ---------- Online storage (Firebase) ----------
+// When signed in, all data lives in Firestore under users/<uid>/. Firestore keeps its own offline copy,
+// so the app keeps working without internet and syncs when it is back.
+const Cloud = { on: false, fs: null, db: null, uid: null, products: new Map(), entries: new Map() };
+const cleanForCloud = (o) => JSON.parse(JSON.stringify(o)); // drops undefined values
+function cloudWrite(kind, id, data) {
+  const ref = Cloud.fs.doc(Cloud.db, 'users', Cloud.uid, kind, id);
+  const p = data ? Cloud.fs.setDoc(ref, cleanForCloud(data)) : Cloud.fs.deleteDoc(ref);
+  // Don't wait for the server (offline writes finish later); only report real errors.
+  p.catch((err) => { console.error(err); toast('Could not save online: ' + (err.code || err.message)); });
+}
+const CloudStore = {
+  allProducts: async () => [...Cloud.products.values()],
+  allEntries: async () => [...Cloud.entries.values()],
+  getProduct: async (id) => Cloud.products.get(id),
+  productByBarcode: async (code) => [...Cloud.products.values()].find((p) => p.barcode === code),
+  putProduct: async (p) => { Cloud.products.set(p.id, p); cloudWrite('products', p.id, p); },
+  deleteProduct: async (id) => { Cloud.products.delete(id); cloudWrite('products', id, null); },
+  entriesForDay: async (day) => [...Cloud.entries.values()].filter((e) => e.day === day),
+  putEntry: async (e) => { Cloud.entries.set(e.id, e); cloudWrite('entries', e.id, e); },
+  deleteEntry: async (id) => { Cloud.entries.delete(id); cloudWrite('entries', id, null); },
+};
+const Store = new Proxy({}, { get: (_, k) => (Cloud.on ? CloudStore : LocalStore)[k] });
+
 // Ask the browser not to clear our data when space is low.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -439,9 +465,8 @@ $('#photo-input').addEventListener('change', async (ev) => {
 });
 
 // ---------- Backup ----------
-const getAll = (store) => tx(store, 'readonly', (s) => s.getAll());
 $('#export-btn').addEventListener('click', async () => {
-  const data = { app: 'food-log', version: 1, exported: new Date().toISOString(), products: await getAll('products'), entries: await getAll('entries') };
+  const data = { app: 'food-log', version: 1, exported: new Date().toISOString(), products: await Store.allProducts(), entries: await Store.allEntries() };
   const name = `food-log-backup-${isoDay(new Date())}.json`;
   const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
   try {
@@ -483,4 +508,95 @@ state._lastToday = isoDay(new Date());
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-restoreFromMirror().finally(() => show('today'));
+// ---------- Sign-in and start ----------
+let rerenderTimer = null;
+function rerenderSoon() {
+  clearTimeout(rerenderTimer);
+  rerenderTimer = setTimeout(() => { if (state.view === 'today') renderToday(); if (state.view === 'library') renderLibrary(); }, 50);
+}
+function showAuth(on) { $('#auth').hidden = !on; }
+function authMsg(text, isError) { const m = $('#auth-msg'); m.textContent = text || ''; m.classList.toggle('warn', !!isError); }
+const AUTH_ERRORS = {
+  'auth/invalid-email': 'That email address is not valid.',
+  'auth/missing-password': 'Enter a password.',
+  'auth/weak-password': 'Use at least 6 characters for the password.',
+  'auth/email-already-in-use': 'There is already an account with this email. Use "Sign in".',
+  'auth/invalid-credential': 'Wrong email or password.',
+  'auth/wrong-password': 'Wrong email or password.',
+  'auth/user-not-found': 'No account with this email yet. Use "Create account".',
+  'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
+  'auth/network-request-failed': 'No internet connection. You need internet to sign in the first time.',
+};
+const authError = (err) => AUTH_ERRORS[err && err.code] || ('Something went wrong: ' + ((err && (err.code || err.message)) || 'unknown'));
+
+async function startCloud(config) {
+  const [appMod, authMod, fs] = await Promise.all([
+    import('./vendor/firebase/firebase-app.js'),
+    import('./vendor/firebase/firebase-auth.js'),
+    import('./vendor/firebase/firebase-firestore.js'),
+  ]);
+  const app = appMod.initializeApp(config);
+  const auth = authMod.initializeAuth(app, { persistence: [authMod.indexedDBLocalPersistence, authMod.browserLocalPersistence] });
+  const db = fs.initializeFirestore(app, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) });
+  if (window.FOODLOG_EMULATOR) {
+    authMod.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    fs.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
+  Cloud.fs = fs; Cloud.db = db;
+
+  const email = $('#auth-email'), pass = $('#auth-pass');
+  const run = async (fn) => {
+    authMsg('Please wait…');
+    try { await fn(); authMsg(''); } catch (err) { authMsg(authError(err), true); }
+  };
+  $('#auth-form').addEventListener('submit', (ev) => { ev.preventDefault(); run(() => authMod.signInWithEmailAndPassword(auth, email.value.trim(), pass.value)); });
+  $('#auth-create').addEventListener('click', () => run(() => authMod.createUserWithEmailAndPassword(auth, email.value.trim(), pass.value)));
+  $('#auth-reset').addEventListener('click', () => {
+    if (!email.value.trim()) { authMsg('Type your email first, then tap "Forgot password".', true); return; }
+    run(async () => { await authMod.sendPasswordResetEmail(auth, email.value.trim()); }).then(() => { if (!$('#auth-msg').classList.contains('warn')) authMsg('Check your email for a link to set a new password.'); });
+  });
+  $('#signout-btn').addEventListener('click', async () => { if (confirm('Sign out? Your data stays saved online.')) await authMod.signOut(auth); });
+
+  let unsubs = [];
+  authMod.onAuthStateChanged(auth, async (user) => {
+    unsubs.forEach((u) => u()); unsubs = [];
+    Cloud.products.clear(); Cloud.entries.clear();
+    if (!user) { Cloud.on = false; Cloud.uid = null; $('#account').hidden = true; showAuth(true); return; }
+    Cloud.uid = user.uid; Cloud.on = true;
+    $('#install-tip').hidden = true; // online data is the same everywhere
+    $('#account').hidden = false; $('#account-email').textContent = user.email || '';
+    showAuth(false);
+    let firstLoad = 2;
+    const listen = (kind, map) => fs.onSnapshot(fs.collection(db, 'users', user.uid, kind), (snap) => {
+      snap.docChanges().forEach((c) => { if (c.type === 'removed') map.delete(c.doc.id); else map.set(c.doc.id, { ...c.doc.data(), id: c.doc.id }); });
+      if (firstLoad > 0 && --firstLoad === 0) migrateLocalData(user.uid);
+      rerenderSoon();
+    }, (err) => { console.error(err); toast('Online sync problem: ' + (err.code || err.message)); });
+    unsubs.push(listen('products', Cloud.products), listen('entries', Cloud.entries));
+    show(state.view);
+  });
+}
+
+// First sign-in on a device: copy anything stored only on this phone into the online account.
+async function migrateLocalData(uid) {
+  const flag = 'foodlog-migrated-' + uid;
+  try { if (localStorage.getItem(flag)) return; } catch (_) {}
+  try {
+    const [products, entries] = await Promise.all([LocalStore.allProducts(), LocalStore.allEntries()]);
+    for (const p of products) if (!Cloud.products.has(p.id)) await CloudStore.putProduct(p);
+    for (const e of entries) if (!Cloud.entries.has(e.id)) await CloudStore.putEntry(e);
+    if (products.length || entries.length) toast(`Moved ${products.length} products and ${entries.length} logged items to your account`);
+    localStorage.setItem(flag, '1');
+    rerenderSoon();
+  } catch (err) { console.error(err); }
+}
+
+(async () => {
+  await restoreFromMirror();
+  const config = window.FOODLOG_FIREBASE;
+  if (config && config.apiKey) {
+    try { await startCloud(config); }
+    catch (err) { console.error(err); toast('Could not start online saving. Using this phone only for now.'); }
+  }
+  if (!Cloud.on) show('today');
+})();

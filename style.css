@@ -166,3 +166,14 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color:
   background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; margin: 0 0 12px;
 }
 label.btn { display: inline-flex; align-items: center; justify-content: center; }
+
+.auth {
+  position: fixed; inset: 0; z-index: 40; background: var(--bg);
+  display: grid; place-items: center; padding: 16px; overflow-y: auto;
+}
+.auth-box { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 8px; }
+.auth-box h2 { margin: 0; font-size: 26px; }
+.auth-box label { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.auth-box input { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); width: 100%; }
+.note.warn { color: var(--danger); }
+[hidden] { display: none !important; }
