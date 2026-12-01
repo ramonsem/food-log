@@ -1,5 +1,5 @@
 // Offline support: keep the app files cached so it opens without internet.
-const CACHE = 'foodlog-v1';
+const CACHE = 'foodlog-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'vendor/zxing.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

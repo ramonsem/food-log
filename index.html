@@ -22,6 +22,7 @@
 <main>
   <!-- TODAY -->
   <section id="view-today" class="view active">
+    <p class="banner" id="install-tip" hidden>To keep your data safe, open Food Log from its <b>home screen icon</b>, not in Safari. Safari and the home screen app keep separate data, and Safari can clear it.</p>
     <div class="daynav">
       <button class="icon-btn" id="prev-day" aria-label="Previous day">&#8249;</button>
       <button class="day-label" id="day-label">Today</button>
@@ -44,15 +45,25 @@
     </div>
     <ul class="list" id="library"></ul>
     <p class="empty" id="library-empty">Your library is empty. Scan a barcode to add your first product.</p>
+    <div class="backup card">
+      <b>Backup</b>
+      <p class="note">Save a copy of everything (library and all days) as a file, for example to iCloud Drive. You can put it back on any phone.</p>
+      <div class="search-row">
+        <button class="btn secondary" id="export-btn">Save backup</button>
+        <label class="btn secondary" for="import-input">Restore backup</label>
+        <input type="file" id="import-input" accept="application/json,.json" hidden>
+      </div>
+    </div>
   </section>
 
   <!-- SCAN -->
   <section id="view-scan" class="view">
-    <div class="scanner">
-      <video id="video" playsinline muted></video>
-      <div class="scan-frame"></div>
-      <p class="scan-msg" id="scan-msg">Point the camera at a barcode</p>
-    </div>
+    <label class="photo-scan" for="photo-input">
+      <span class="cam">&#128247;</span>
+      <b>Take a photo of the barcode</b>
+      <small id="scan-msg">Hold the phone close so the barcode fills most of the photo</small>
+    </label>
+    <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
     <form class="search-row" id="manual-code">
       <input type="text" inputmode="numeric" pattern="[0-9]*" id="code-input" placeholder="Or type the barcode number">
       <button class="btn secondary" type="submit">Look up</button>

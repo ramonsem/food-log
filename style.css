@@ -150,3 +150,19 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color:
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: 14px;
   max-width: calc(100% - 32px);
 }
+
+.photo-scan {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  background: var(--card); border: 2px dashed var(--accent); border-radius: var(--radius);
+  padding: 36px 16px; margin: 8px 0 14px; cursor: pointer;
+}
+.photo-scan .cam { font-size: 48px; line-height: 1; }
+.photo-scan b { font-size: 18px; color: var(--accent); }
+.photo-scan small { color: var(--muted); }
+.photo-scan.busy { opacity: .6; pointer-events: none; }
+.backup { margin-top: 24px; }
+.backup .note { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.banner {
+  background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; margin: 0 0 12px;
+}
+label.btn { display: inline-flex; align-items: center; justify-content: center; }

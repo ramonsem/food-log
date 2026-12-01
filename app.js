@@ -119,7 +119,6 @@ function show(view) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + view));
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#title').textContent = { today: 'Food log', library: 'Library', scan: 'Scan' }[view];
-  if (view === 'scan') Scanner.start(); else Scanner.stop();
   if (view === 'today') renderToday();
   if (view === 'library') renderLibrary();
 }
@@ -203,7 +202,6 @@ function openSheet(...content) {
 }
 function closeSheet() {
   $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true;
-  if (state.view === 'scan') Scanner.resume();
 }
 $('#sheet-backdrop').addEventListener('click', closeSheet);
 
@@ -322,11 +320,9 @@ async function handleBarcode(code) {
   code = String(code).replace(/\D/g, '');
   if (!code || busy) return;
   busy = true;
-  Scanner.pause();
   try {
     const existing = await Store.productByBarcode(code);
     if (existing) { openLog(existing); return; }
-    $('#scan-msg').textContent = 'Looking up ' + code + '…';
     let found = null;
     try { found = await lookupBarcode(code); }
     catch (err) {
@@ -341,7 +337,6 @@ async function handleBarcode(code) {
     }
   } finally {
     busy = false;
-    $('#scan-msg').textContent = 'Point the camera at a barcode';
   }
 }
 $('#manual-code').addEventListener('submit', (ev) => {
@@ -350,78 +345,110 @@ $('#manual-code').addEventListener('submit', (ev) => {
   if (v) { $('#code-input').value = ''; $('#code-input').blur(); handleBarcode(v); }
 });
 
-// ---------- Camera scanner ----------
-const Scanner = (() => {
-  let reader = null, controls = null, paused = false, running = false, lastCode = '', lastAt = 0;
-  const video = () => $('#video');
-  const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
-
-  async function start() {
-    if (running) { resume(); return; }
-    paused = false;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      $('#scan-msg').textContent = 'Camera not available here. Type the barcode below.';
-      return;
-    }
-    running = true;
-    try {
-      if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('ean_13')) {
-        await startNative();
-      } else {
-        await startZxing();
-      }
-    } catch (err) {
-      running = false;
-      $('#scan-msg').textContent = err && err.name === 'NotAllowedError'
-        ? 'Camera access was blocked. Allow it in your settings, or type the barcode below.'
-        : 'Could not start the camera. Type the barcode below.';
-    }
-  }
-  function onCode(code) {
-    if (paused) return;
-    const now = Date.now();
-    if (code === lastCode && now - lastAt < 3000) return; // ignore repeats
-    lastCode = code; lastAt = now;
-    if (navigator.vibrate) navigator.vibrate(60);
-    handleBarcode(code);
-  }
-  // Android/Chrome: the browser's own fast barcode reader
-  async function startNative() {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
-    const v = video(); v.srcObject = stream; await v.play();
-    const det = new BarcodeDetector({ formats: formats.filter(Boolean) });
-    let stopped = false;
-    const loop = async () => {
-      if (stopped) return;
-      if (!paused && v.readyState >= 2) {
-        try { const codes = await det.detect(v); if (codes.length) onCode(codes[0].rawValue); } catch (_) {}
-      }
-      setTimeout(loop, 200);
-    };
-    loop();
-    controls = { stop: () => { stopped = true; stream.getTracks().forEach((t) => t.stop()); v.srcObject = null; } };
-  }
-  // iPhone/Safari and others: ZXing library
-  async function startZxing() {
-    const hints = new Map();
-    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E, ZXing.BarcodeFormat.CODE_128]);
-    reader = new ZXing.BrowserMultiFormatReader(hints, 300);
-    await reader.decodeFromConstraints({ video: { facingMode: 'environment' }, audio: false }, video(), (result) => {
-      if (result) onCode(result.getText());
-    });
-    controls = { stop: () => { reader.reset(); reader = null; } };
-  }
-  function stop() { if (controls) controls.stop(); controls = null; running = false; }
-  function pause() { paused = true; }
-  function resume() { paused = false; lastCode = ''; }
-  return { start, stop, pause, resume };
+// ---------- Barcode from a photo ----------
+// No live video: the phone's own camera app takes one photo, and we read the barcode from it.
+const ZX_HINTS = (() => {
+  const h = new Map();
+  h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E, ZXing.BarcodeFormat.CODE_128]);
+  h.set(ZXing.DecodeHintType.TRY_HARDER, true);
+  return h;
 })();
-
-// Turn the camera off when the app goes to the background.
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) Scanner.stop();
-  else if (state.view === 'scan' && $('#sheet').hidden) Scanner.start();
+function loadImage(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); res(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not open the photo')); };
+    img.src = url;
+  });
+}
+function drawScaled(img, maxSide, rotate) {
+  const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+  const c = document.createElement('canvas');
+  c.width = rotate ? h : w; c.height = rotate ? w : h;
+  const ctx = c.getContext('2d');
+  if (rotate) { ctx.translate(h, 0); ctx.rotate(Math.PI / 2); }
+  ctx.drawImage(img, 0, 0, w, h);
+  return c;
+}
+function zxingDecode(canvas) {
+  try {
+    const reader = new ZXing.MultiFormatReader();
+    reader.setHints(ZX_HINTS);
+    const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(canvas)));
+    return reader.decode(bmp).getText();
+  } catch (_) { return null; }
+}
+async function readBarcodeFromPhoto(file) {
+  const img = await loadImage(file);
+  // 1) The browser's own reader, where it exists (Android/Chrome).
+  if ('BarcodeDetector' in window) {
+    try {
+      const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+      const found = await det.detect(img);
+      if (found.length) return found[0].rawValue;
+    } catch (_) {}
+  }
+  // 2) ZXing: try a few sizes, upright and turned sideways.
+  for (const size of [1600, 1000, 2400]) {
+    for (const rot of [false, true]) {
+      const code = zxingDecode(drawScaled(img, size, rot));
+      if (code) return code;
+    }
+  }
+  return null;
+}
+const SCAN_HINT = 'Hold the phone close so the barcode fills most of the photo';
+$('#photo-input').addEventListener('change', async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  const box = $('.photo-scan');
+  box.classList.add('busy'); $('#scan-msg').textContent = 'Reading the barcode…';
+  try {
+    const code = await readBarcodeFromPhoto(file);
+    if (code) { if (navigator.vibrate) navigator.vibrate(60); await handleBarcode(code); }
+    else toast('No barcode found. Try again closer, or type the number.');
+  } catch (err) {
+    toast(err.message || 'Could not read the photo');
+  } finally {
+    box.classList.remove('busy'); $('#scan-msg').textContent = SCAN_HINT;
+  }
 });
+
+// ---------- Backup ----------
+const getAll = (store) => tx(store, 'readonly', (s) => s.getAll());
+$('#export-btn').addEventListener('click', async () => {
+  const data = { app: 'food-log', version: 1, exported: new Date().toISOString(), products: await getAll('products'), entries: await getAll('entries') };
+  const name = `food-log-backup-${isoDay(new Date())}.json`;
+  const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (err) { if (err && err.name === 'AbortError') return; }
+  const a = el('a', { href: URL.createObjectURL(file), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+$('#import-input').addEventListener('change', async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'food-log' || !Array.isArray(data.products) || !Array.isArray(data.entries)) throw new Error('bad');
+    if (!confirm(`Restore ${data.products.length} products and ${data.entries.length} logged items? Items with the same ID are overwritten; nothing else is deleted.`)) return;
+    for (const p of data.products) if (p && p.id) await Store.putProduct(p);
+    for (const e of data.entries) if (e && e.id && e.day) await Store.putEntry(e);
+    toast('Backup restored'); renderLibrary();
+  } catch (_) { toast('That file is not a Food Log backup'); }
+});
+
+// ---------- Keep data safe ----------
+// On iPhone, Safari and the home-screen app have separate storage, and Safari may clear site data.
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (isIOS && !isStandalone) $('#install-tip').hidden = false;
 
 // ---------- Start ----------
 // Refresh "Today" when the date changes (e.g. app left open past midnight).
