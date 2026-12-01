@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Food Log</title>
+<meta name="theme-color" content="#1f8a5b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Food Log">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="title">Today</h1>
+</header>
+
+<main>
+  <!-- TODAY -->
+  <section id="view-today" class="view active">
+    <div class="daynav">
+      <button class="icon-btn" id="prev-day" aria-label="Previous day">&#8249;</button>
+      <button class="day-label" id="day-label">Today</button>
+      <button class="icon-btn" id="next-day" aria-label="Next day">&#8250;</button>
+    </div>
+    <div class="card totals">
+      <div class="kcal"><span id="t-kcal">0</span><small>kcal</small></div>
+      <div class="macros" id="t-macros"></div>
+    </div>
+    <h2 class="list-title">Eaten</h2>
+    <ul class="list" id="entries"></ul>
+    <p class="empty" id="entries-empty">Nothing logged yet. Tap <b>Scan</b> or pick something from your <b>Library</b>.</p>
+  </section>
+
+  <!-- LIBRARY -->
+  <section id="view-library" class="view">
+    <div class="search-row">
+      <input type="search" id="lib-search" placeholder="Search your library" autocomplete="off">
+      <button class="btn secondary" id="add-manual">+ New</button>
+    </div>
+    <ul class="list" id="library"></ul>
+    <p class="empty" id="library-empty">Your library is empty. Scan a barcode to add your first product.</p>
+  </section>
+
+  <!-- SCAN -->
+  <section id="view-scan" class="view">
+    <div class="scanner">
+      <video id="video" playsinline muted></video>
+      <div class="scan-frame"></div>
+      <p class="scan-msg" id="scan-msg">Point the camera at a barcode</p>
+    </div>
+    <form class="search-row" id="manual-code">
+      <input type="text" inputmode="numeric" pattern="[0-9]*" id="code-input" placeholder="Or type the barcode number">
+      <button class="btn secondary" type="submit">Look up</button>
+    </form>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-view="today" class="active"><span>&#9673;</span>Today</button>
+  <button data-view="scan" class="scan-tab"><span>&#9638;</span>Scan</button>
+  <button data-view="library"><span>&#9776;</span>Library</button>
+</nav>
+
+<!-- Bottom sheet used for product details, logging and editing -->
+<div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true"></div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="vendor/zxing.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
